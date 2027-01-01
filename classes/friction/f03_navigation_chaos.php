@@ -122,7 +122,8 @@ class f03_navigation_chaos extends abstract_friction
                 GROUP BY cs.id, cs.section, m.name
                 ORDER BY cs.section ASC";
 
-        $rows = $DB->get_records_sql($sql, ['courseid' => $courseid]);
+        // A recordset, because a section has one row per module type: get_records_sql() would keep only the last of them.
+        $rows = $DB->get_recordset_sql($sql, ['courseid' => $courseid]);
 
         // Build per-section module counts and type distribution.
         $persection = []; // Section ID to module count.
@@ -149,6 +150,7 @@ class f03_navigation_chaos extends abstract_friction
                 $types[$mod] += $count;
             }
         }
+        $rows->close();
 
         $nonemptysections = 0;
         foreach ($persection as $c) {

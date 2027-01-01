@@ -23,6 +23,10 @@
 
 namespace coursereport_frictionradar\friction;
 
+use coursereport_frictionradar\local\analysis_mode;
+use coursereport_frictionradar\local\course_settings;
+use coursereport_frictionradar\local\role_helper;
+
 
 /**
  * F02 – Didactic Bottlenecks / Didaktische Engstellen
@@ -30,7 +34,10 @@ namespace coursereport_frictionradar\friction;
  * v1 metrics (robust, generic):
  * A = activity transition density (how often activity types change across the course sequence)
  * B = support gap ratio (demanding items without nearby explanatory resources)
- * C = retry & delay signal (placeholder for now; can be replaced with log/attempt metrics later)
+ * C = retry & delay signal (repeated attempts and late submissions of students within the window)
+ *
+ * Without evidence for C (structural mode, or no attempts and submissions yet) the weights of A and B are scaled up,
+ * so that a missing measurement does not count as "no friction".
  */
 class f02_didactic_bottlenecks extends abstract_friction
 {
@@ -57,23 +64,24 @@ class f02_didactic_bottlenecks extends abstract_friction
         // B: demanding items without nearby resource/label/page "support".
         $b = $this->support_gap_ratio($courseid); // 0..1
 
-        // C: retry & delay signal (v1 placeholder, later use logstore/attempt tables).
-        $c = $this->retry_delay_signal($courseid, $windowdays); // 0..1
+        // C: retry & delay signal, null when it cannot be measured.
+        $c = analysis_mode::includes_learner_activity(course_settings::get_mode($courseid))
+            ? $this->retry_delay_signal($courseid, $windowdays)
+            : null;
 
-        $score = $this->clamp(
-            (int)round(
-                100 * (0.4 * $a + 0.35 * $b + 0.25 * $c)
-            )
-        );
+        $raw = ($c === null)
+            ? (0.4 * $a + 0.35 * $b) / 0.75
+            : 0.4 * $a + 0.35 * $b + 0.25 * $c;
+        $score = $this->clamp((int)round(100 * $raw));
 
         return [
             'score' => $score,
             'breakdown' => [
-                'formula' => $this->str('formula_f02'),
+                'formula' => $this->str($c === null ? 'formula_f02_without_c' : 'formula_f02'),
                 'inputs' => [
                     ['key' => 'A', 'label' => $this->str('input_f02_a'), 'value' => round($a, 3)],
                     ['key' => 'B', 'label' => $this->str('input_f02_b'), 'value' => round($b, 3)],
-                    ['key' => 'C', 'label' => $this->str('input_f02_c'), 'value' => round($c, 3)],
+                    ['key' => 'C', 'label' => $this->str('input_f02_c'), 'value' => $c === null ? '-' : round($c, 3)],
                 ],
                 'notes' => $this->str('notes_f02', $windowdays),
             ],
@@ -223,15 +231,117 @@ class f02_didactic_bottlenecks extends abstract_friction
     /**
      * C – Retry & delay signal (0..1).
      *
-     * v1 placeholder:
-     * - returns 0.0 so we don't pretend we have attempt/delay evidence yet.
+     * Mean of the two parts that can be measured:
+     * - retries: share of student/activity pairs with more than one attempt (quiz attempts, reopened assignments)
+     * - delay: share of submissions handed in after the due date (personal extensions are respected)
      *
-     * v2 idea:
-     * - use logstore_standard_log + mod attempt tables to derive:
-     *   - unusual retries (quiz attempts, assignment resubmits)
-     *   - time-to-complete vs typical
+     * @param int $courseid Course id.
+     * @param int $windowdays Window size in days.
+     * @return float|null Null when students have no attempts or submissions within the window.
      */
-    private function retry_delay_signal(int $courseid, int $windowdays): float {
-        return 0.0;
+    private function retry_delay_signal(int $courseid, int $windowdays): ?float {
+        $roleids = role_helper::get_student_role_ids();
+        if (empty($roleids)) {
+            return null;
+        }
+        $since = time() - ($windowdays * DAYSECS);
+
+        $quiz = $this->quiz_attempt_stats($courseid, $since, $roleids);
+        $assign = $this->submission_stats($courseid, $since, $roleids);
+
+        $parts = [];
+        $pairs = $quiz['pairs'] + $assign['submissions'];
+        if ($pairs > 0) {
+            $parts[] = ($quiz['retried'] + $assign['retried']) / $pairs;
+        }
+        if ($assign['withduedate'] > 0) {
+            $parts[] = $assign['late'] / $assign['withduedate'];
+        }
+        if (empty($parts)) {
+            return null;
+        }
+
+        return min(1.0, max(0.0, array_sum($parts) / count($parts)));
+    }
+
+    /**
+     * Count student/quiz pairs with finished attempts, and those with more than one attempt.
+     *
+     * @param int $courseid Course id.
+     * @param int $since Unix timestamp.
+     * @param int[] $roleids Student-like role ids.
+     * @return int[] Keys: pairs, retried.
+     */
+    private function quiz_attempt_stats(int $courseid, int $since, array $roleids): array {
+        global $DB;
+
+        if (!$this->table_exists('quiz_attempts')) {
+            return ['pairs' => 0, 'retried' => 0];
+        }
+
+        [$rolesql, $params] = $DB->get_in_or_equal($roleids, SQL_PARAMS_NAMED, 'role');
+        $sql = "SELECT COUNT(1) AS pairs,
+                       SUM(CASE WHEN p.attempts > 1 THEN 1 ELSE 0 END) AS retried
+                  FROM (SELECT qa.quiz, qa.userid, COUNT(DISTINCT qa.id) AS attempts
+                          FROM {quiz_attempts} qa
+                          JOIN {quiz} q ON q.id = qa.quiz
+                          JOIN {context} ctx ON ctx.contextlevel = :contextlevel AND ctx.instanceid = q.course
+                          JOIN {role_assignments} ra ON ra.contextid = ctx.id AND ra.userid = qa.userid
+                         WHERE q.course = :courseid
+                           AND qa.preview = 0
+                           AND qa.state = :state
+                           AND qa.timefinish >= :since
+                           AND ra.roleid $rolesql
+                      GROUP BY qa.quiz, qa.userid) p";
+        $row = $DB->get_record_sql($sql, $params + [
+            'contextlevel' => CONTEXT_COURSE,
+            'courseid' => $courseid,
+            'state' => 'finished',
+            'since' => $since,
+        ]);
+
+        return ['pairs' => (int)$row->pairs, 'retried' => (int)$row->retried];
+    }
+
+    /**
+     * Count submitted assignments, reopened ones and late ones.
+     *
+     * @param int $courseid Course id.
+     * @param int $since Unix timestamp.
+     * @param int[] $roleids Student-like role ids.
+     * @return int[] Keys: submissions, retried, withduedate, late.
+     */
+    private function submission_stats(int $courseid, int $since, array $roleids): array {
+        global $DB;
+
+        if (!$this->table_exists('assign_submission')) {
+            return ['submissions' => 0, 'retried' => 0, 'withduedate' => 0, 'late' => 0];
+        }
+
+        [$rolesql, $params] = $DB->get_in_or_equal($roleids, SQL_PARAMS_NAMED, 'role');
+        $sql = "SELECT COUNT(DISTINCT s.id) AS submissions,
+                       COUNT(DISTINCT CASE WHEN s.attemptnumber > 0 THEN s.id END) AS retried,
+                       COUNT(DISTINCT CASE WHEN a.duedate > 0 THEN s.id END) AS withduedate,
+                       COUNT(DISTINCT CASE WHEN a.duedate > 0
+                                            AND s.timemodified > a.duedate
+                                            AND s.timemodified > COALESCE(uf.extensionduedate, 0) THEN s.id END) AS late
+                  FROM {assign_submission} s
+                  JOIN {assign} a ON a.id = s.assignment
+                  JOIN {context} ctx ON ctx.contextlevel = :contextlevel AND ctx.instanceid = a.course
+                  JOIN {role_assignments} ra ON ra.contextid = ctx.id AND ra.userid = s.userid
+             LEFT JOIN {assign_user_flags} uf ON uf.assignment = s.assignment AND uf.userid = s.userid
+                 WHERE a.course = :courseid
+                   AND s.latest = 1
+                   AND s.status = :status
+                   AND s.timemodified >= :since
+                   AND ra.roleid $rolesql";
+        $row = $DB->get_record_sql($sql, $params + [
+            'contextlevel' => CONTEXT_COURSE,
+            'courseid' => $courseid,
+            'status' => 'submitted',
+            'since' => $since,
+        ]);
+
+        return array_map('intval', (array)$row);
     }
 }

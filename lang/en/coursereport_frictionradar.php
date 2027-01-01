@@ -96,7 +96,7 @@ $string['explain_f12'] = 'Deadline Panic measures time pressure resulting from c
 $string['what_to_do'] = 'What to do if the value is high:';
 
 $string['notes_f01'] = 'Calculated over the last {$a} days. A increases when many mandatory activities occur in parallel. B increases when mandatory activities are supported by many mandatory resources. C increases with high average textual complexity of activity descriptions and content.';
-$string['notes_f02'] = 'Calculated over the last {$a} days. A increases when activity types change frequently. B increases when demanding activities lack nearby supporting resources. C is currently a placeholder (0.0) until attempt/delay metrics are implemented.';
+$string['notes_f02'] = 'Calculated over the last {$a} days. A increases when activity types change frequently. B increases when demanding activities lack nearby supporting resources. C increases when students need several attempts or submit after the due date; without such data (or in structural mode) only A and B count.';
 $string['notes_f03'] = 'Calculated over the last {$a} days. A increases with many non-empty sections (fragmentation). B increases when activities are unevenly distributed across sections. C increases when many different activity types are mixed (type entropy).';
 $string['notes_f04'] = 'Calculated over the last {$a} days. A increases with many mandatory activities at the beginning of the course. B reflects early workload caused by demanding activities. C increases with complex introductory content.';
 $string['notes_f05'] = 'Calculated over the last {$a} days. A counts students who repeatedly view the course but perform no substantive actions. B reflects low interaction depth (few meaningful actions per viewer). C captures the gap between viewers and engaged learners. Substantive actions are approximated from logstore_standard_log (e.g., created/submitted/posted).';
@@ -110,6 +110,7 @@ $string['notes_f12'] = 'Calculated over the last {$a} days. A increases with a h
 
 $string['formula_f01'] = 'score = clamp( round( 100 * (0.5*A + 0.3*B + 0.2*C) ), 0, 100 )';
 $string['formula_f02'] = 'score = clamp( round( 100 * (0.4*A + 0.35*B + 0.25*C) ), 0, 100 ); A = activity transition density; B = support gap ratio; C = retry & delay signal';
+$string['formula_f02_without_c'] = 'score = clamp( round( 100 * (0.4*A + 0.35*B) / 0.75 ), 0, 100 ); A = activity transition density; B = support gap ratio; C = not measured';
 $string['formula_f03'] = 'score = clamp( round( 100 * (0.4*A + 0.35*B + 0.25*C) ), 0, 100 ); A = structural fragmentation; B = section load imbalance; C = module-type entropy';
 $string['formula_f04'] = 'score = clamp( round( 100 * (0.45*A + 0.35*B + 0.20*C) ), 0, 100 ); A = mandatory activities in entry phase; B = early workload proxy; C = content complexity in entry phase';
 $string['formula_f05'] = 'score = clamp( round( 100 * (0.5*A + 0.3*B + 0.2*C) ), 0, 100 ); A = passive viewer ratio; B = low interaction depth (inverse of avg substantive actions); C = engagement gap (viewers vs engaged)';

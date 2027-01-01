@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.2 - 2027-01-01
+
+- F03 (navigation chaos): all module types of a section are counted. Before, only one type per section was, so the number of activities and the type entropy were too low.
+- F12 (deadline panic): only deadlines of activities in the same course are counted. Before, activities of other courses with the same internal number were included, and activities sharing a deadline were counted once. Hidden activities and activities being deleted are ignored.
+- F12: "short notice" compares the deadline with the day the activity was added. Before, every past deadline counted as short notice.
+- F02 (didactic bottlenecks): the retry and delay signal is measured from repeated attempts and late submissions. Before, it was always 0, so the score could not exceed 75. Without such data, and in structural mode, the other two parts are scaled up.
+- Scores of existing courses can change after this update.
+
 ## 0.6.1 - 2026-03-16
 
 - Added a per-course analysis mode setting with structural preview support.

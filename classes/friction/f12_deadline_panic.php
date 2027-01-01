@@ -85,57 +85,46 @@ class f12_deadline_panic extends abstract_friction
 
     /**
      * Collect deadlines from common Moodle activities.
+     *
+     * @param int $courseid Course id.
+     * @param int $windowdays Window size in days.
+     * @return array List of ['due' => timestamp, 'added' => timestamp], ordered by due date.
      */
     private function collect_deadlines(int $courseid, int $windowdays): array {
         global $DB;
 
         $since = time() - ($windowdays * DAYSECS);
 
+        // Activity table => name of the column with the deadline.
+        $sources = [
+            'assign' => 'duedate',
+            'quiz' => 'timeclose',
+            'lesson' => 'deadline',
+        ];
+
         $deadlines = [];
-
-        // Assign.
-        if ($this->table_exists('assign')) {
-            $sql = "SELECT duedate
-                      FROM {assign} a
-                      JOIN {course_modules} cm ON cm.instance = a.id
+        foreach ($sources as $modname => $column) {
+            if (!$this->table_exists($modname)) {
+                continue;
+            }
+            // Instance ids are only unique per module type, so the type has to match as well.
+            // The course module id comes first: activities may share the same deadline.
+            $sql = "SELECT cm.id, a.$column AS due, cm.added
+                      FROM {course_modules} cm
+                      JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                      JOIN {{$modname}} a ON a.id = cm.instance
                      WHERE cm.course = :courseid
-                       AND a.duedate > 0
-                       AND a.duedate >= :since";
-            $rows = $DB->get_records_sql($sql, ['courseid' => $courseid, 'since' => $since]);
+                       AND cm.visible = 1
+                       AND cm.deletioninprogress = 0
+                       AND a.$column > 0
+                       AND a.$column >= :since";
+            $rows = $DB->get_records_sql($sql, ['modname' => $modname, 'courseid' => $courseid, 'since' => $since]);
             foreach ($rows as $r) {
-                $deadlines[] = (int)$r->duedate;
+                $deadlines[] = ['due' => (int)$r->due, 'added' => (int)$r->added];
             }
         }
 
-        // Quiz.
-        if ($this->table_exists('quiz')) {
-            $sql = "SELECT timeclose
-                      FROM {quiz} q
-                      JOIN {course_modules} cm ON cm.instance = q.id
-                     WHERE cm.course = :courseid
-                       AND q.timeclose > 0
-                       AND q.timeclose >= :since";
-            $rows = $DB->get_records_sql($sql, ['courseid' => $courseid, 'since' => $since]);
-            foreach ($rows as $r) {
-                $deadlines[] = (int)$r->timeclose;
-            }
-        }
-
-        // Lesson.
-        if ($this->table_exists('lesson')) {
-            $sql = "SELECT deadline
-                      FROM {lesson} l
-                      JOIN {course_modules} cm ON cm.instance = l.id
-                     WHERE cm.course = :courseid
-                       AND l.deadline > 0
-                       AND l.deadline >= :since";
-            $rows = $DB->get_records_sql($sql, ['courseid' => $courseid, 'since' => $since]);
-            foreach ($rows as $r) {
-                $deadlines[] = (int)$r->deadline;
-            }
-        }
-
-        sort($deadlines);
+        usort($deadlines, fn($x, $y) => $x['due'] <=> $y['due']);
         return $deadlines;
     }
 
@@ -160,8 +149,8 @@ class f12_deadline_panic extends abstract_friction
         }
 
         $days = [];
-        foreach ($deadlines as $ts) {
-            $day = date('Y-m-d', $ts);
+        foreach ($deadlines as $deadline) {
+            $day = userdate($deadline['due'], '%Y-%m-%d', 99, false);
             $days[$day] = ($days[$day] ?? 0) + 1;
         }
 
@@ -174,17 +163,17 @@ class f12_deadline_panic extends abstract_friction
     /**
      * C – Short-notice deadlines.
      *
-     * Deadlines created close to their due date.
+     * Deadlines created close to their due date. A deadline that has passed is not short notice by itself.
      */
     private function short_notice_deadlines(array $deadlines): float {
         $short = 0;
         $total = 0;
 
-        foreach ($deadlines as $due) {
+        foreach ($deadlines as $deadline) {
             $total++;
 
             // Use 3 days as "short notice".
-            if (($due - time()) < (3 * DAYSECS)) {
+            if (($deadline['due'] - $deadline['added']) < (3 * DAYSECS)) {
                 $short++;
             }
         }

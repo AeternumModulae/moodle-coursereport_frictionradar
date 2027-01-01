@@ -24,7 +24,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'coursereport_frictionradar';
-$plugin->version   = 2026031602;
+$plugin->version   = 2027010100;
 $plugin->requires  = 2024100700; // Moodle 4.5.x (approx build version).
 $plugin->maturity  = MATURITY_STABLE;
-$plugin->release   = '0.6.1';
+$plugin->release   = '0.6.2';
