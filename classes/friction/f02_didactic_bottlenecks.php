@@ -65,13 +65,15 @@ class f02_didactic_bottlenecks extends abstract_friction
         $b = $this->support_gap_ratio($courseid); // 0..1
 
         // C: retry & delay signal, null when it cannot be measured.
-        $c = analysis_mode::includes_learner_activity(course_settings::get_mode($courseid))
-            ? $this->retry_delay_signal($courseid, $windowdays)
-            : null;
+        $c = null;
+        if (analysis_mode::includes_learner_activity(course_settings::get_mode($courseid))) {
+            $c = $this->retry_delay_signal($courseid, $windowdays);
+        }
 
-        $raw = ($c === null)
-            ? (0.4 * $a + 0.35 * $b) / 0.75
-            : 0.4 * $a + 0.35 * $b + 0.25 * $c;
+        $raw = (0.4 * $a + 0.35 * $b) / 0.75;
+        if ($c !== null) {
+            $raw = 0.4 * $a + 0.35 * $b + 0.25 * $c;
+        }
         $score = $this->clamp((int)round(100 * $raw));
 
         return [
